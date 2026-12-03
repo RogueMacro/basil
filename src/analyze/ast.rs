@@ -55,12 +55,14 @@ impl<'s, T> AST<'s, T> {
     }
 }
 
+type FnArgs<'s, T> = Vec<(&'s str, T, Span)>;
+
 #[derive(Debug)]
 pub enum Item<'s, T> {
     Function(FnDef<'s, T>),
     ForwardDecl {
         name: Cow<'s, str>,
-        args: Vec<(&'s str, T, Span)>,
+        args: FnArgs<'s, T>,
         ret_type: T,
         decl_span: Span,
     },
@@ -68,6 +70,7 @@ pub enum Item<'s, T> {
     MemorySegment {
         name: &'s str,
         typ: T,
+        span: Span,
     },
     Struct {
         name: Cow<'s, str>,
@@ -87,7 +90,7 @@ pub enum Item<'s, T> {
 #[derive(Debug)]
 pub struct FnDef<'s, T> {
     pub name: Cow<'s, str>,
-    pub args: Vec<(&'s str, T, Span)>,
+    pub args: FnArgs<'s, T>,
     pub body: Vec<Statement<'s, T>>,
     pub decl_span: Span,
     pub ret_type: T,

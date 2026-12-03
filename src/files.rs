@@ -4,7 +4,7 @@ use std::{
 };
 
 pub const BUILD_DIR: &str = "build";
-pub const STDLIB_DIR: &str = "stdlib";
+pub const STDLIB_DIR: &str = "/Users/william/projects/basil/stdlib";
 pub const STDLIB_FILE: &str = "lib.bl";
 
 pub fn target_mod(module: impl AsRef<Path>) -> Result<PathBuf, io::Error> {

@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     analyze::{
-        ErrorContext, ErrorVec, Span,
+        ErrorContext, Span,
         ast::{AST, Assignable, ExprInner, Expression, FnDef, FnPtr, IfElse, Item, Statement},
         semantics::types::{ParsedType, Sign, TypeId, TypeKind, TypeMap},
     },
@@ -13,10 +13,15 @@ use crate::{
 };
 
 use itertools::Itertools;
+use thiserror::Error;
 
 pub mod types;
 
 pub struct ValidAST<'s>(pub AST<'s, TypeId>);
+
+#[derive(Debug, Error)]
+#[error("Semantical analysis produces errors")]
+pub struct InvalidProgram;
 
 const DEFAULT_CAST_PAIRS: &[(&str, &str)] = &[("u64", "i64"), ("i64", "i8"), ("i8", "char")];
 
@@ -24,20 +29,33 @@ pub fn analyze<'s>(
     mut ast: AST<'s, TypeId>,
     types: TypeMap,
     main_fn: impl Into<String>,
-) -> Result<(ValidAST<'s>, Analyzer<'s>), ErrorVec> {
-    let mut analyzer = Analyzer::new(main_fn, types);
-    analyzer.analyze(&mut ast)?;
-
-    Ok((ValidAST(ast), analyzer))
+    err_ctx: &mut ErrorContext,
+) -> Result<(ValidAST<'s>, TypeContext<'s>), InvalidProgram> {
+    let analyzer = Analyzer::new(main_fn, types, err_ctx);
+    analyzer
+        .analyze(&mut ast)
+        .map(|ty_ctx| (ValidAST(ast), ty_ctx))
+        .map_err(|_| InvalidProgram)
 }
 
-pub struct Analyzer<'s> {
-    err_ctx: ErrorContext,
+pub struct TypeContext<'s> {
+    pub types: TypeMap,
+    _m: &'s (),
+}
+
+struct FnEntry {
+    decl_span: Span,
+    ret_type: TypeId,
+    args: Vec<(Span, TypeId)>,
+}
+
+struct Analyzer<'s, 'e> {
+    err_ctx: &'e mut ErrorContext,
 
     main_fn: String,
-    variables: HashMap<String, TypeId>,
-    globals: HashMap<&'s str, TypeId>,
-    functions: HashMap<String, (Span, TypeId, Vec<(Span, TypeId)>)>,
+    variables: HashMap<String, (TypeId, Span)>,
+    globals: HashMap<&'s str, (TypeId, Span)>,
+    functions: HashMap<String, FnEntry>,
     function_calls: HashMap<String, HashSet<String>>,
     fn_call_context: HashSet<String>,
     // struct_defs: HashMap<&'s str, Vec<(&'s str, TypeId, Span)>>,
@@ -46,8 +64,8 @@ pub struct Analyzer<'s> {
     type_casts: HashSet<(TypeId, TypeId)>,
 }
 
-impl<'s> Analyzer<'s> {
-    pub fn new(main_fn: impl Into<String>, types: TypeMap) -> Self {
+impl<'s, 'e> Analyzer<'s, 'e> {
+    pub fn new(main_fn: impl Into<String>, types: TypeMap, err_ctx: &'e mut ErrorContext) -> Self {
         let type_casts = DEFAULT_CAST_PAIRS
             .iter()
             .map(|(from, to)| {
@@ -59,7 +77,7 @@ impl<'s> Analyzer<'s> {
             .collect();
 
         Self {
-            err_ctx: ErrorContext::new(),
+            err_ctx,
 
             main_fn: main_fn.into(),
             variables: HashMap::new(),
@@ -73,7 +91,7 @@ impl<'s> Analyzer<'s> {
         }
     }
 
-    pub fn analyze(&mut self, ast: &mut AST<'s, TypeId>) -> Result<(), ErrorVec> {
+    pub fn analyze(mut self, ast: &mut AST<'s, TypeId>) -> Result<TypeContext<'s>, ()> {
         for item in &ast.items {
             match item {
                 Item::Function(FnDef {
@@ -91,12 +109,19 @@ impl<'s> Analyzer<'s> {
                 } => {
                     let args = args
                         .iter()
-                        .map(|(_, typ, span)| (span.clone(), typ.clone()))
+                        .map(|(_, typ, span)| (span.clone(), *typ))
                         .collect();
 
-                    if let Some((other_decl_span, _, _)) = self.functions.insert(
+                    if let Some(FnEntry {
+                        decl_span: other_decl_span,
+                        ..
+                    }) = self.functions.insert(
                         name.to_string(),
-                        (decl_span.clone(), ret_type.to_owned(), args),
+                        FnEntry {
+                            decl_span: decl_span.clone(),
+                            ret_type: ret_type.to_owned(),
+                            args,
+                        },
                     ) {
                         self.err_ctx
                             .error(decl_span.clone())
@@ -121,12 +146,19 @@ impl<'s> Analyzer<'s> {
 
                         let args = args
                             .iter()
-                            .map(|(_, typ, span)| (span.clone(), typ.clone()))
+                            .map(|(_, typ, span)| (span.clone(), *typ))
                             .collect();
 
-                        if let Some((other_decl_span, _, _)) = self.functions.insert(
+                        if let Some(FnEntry {
+                            decl_span: other_decl_span,
+                            ..
+                        }) = self.functions.insert(
                             format!("{}::{}", struct_name, name),
-                            (decl_span.clone(), ret_type.to_owned(), args),
+                            FnEntry {
+                                decl_span: decl_span.clone(),
+                                ret_type: ret_type.to_owned(),
+                                args,
+                            },
                         ) {
                             self.err_ctx
                                 .error(decl_span.clone())
@@ -137,8 +169,8 @@ impl<'s> Analyzer<'s> {
                         }
                     }
                 }
-                Item::MemorySegment { name, typ } => {
-                    self.globals.insert(name, *typ);
+                Item::MemorySegment { name, typ, span } => {
+                    self.globals.insert(name, (*typ, span.clone()));
                 }
                 Item::ExternLib(_) | Item::Struct { .. } | Item::Enum { .. } => {}
             }
@@ -199,10 +231,13 @@ impl<'s> Analyzer<'s> {
         // }
 
         if !self.err_ctx.is_empty() {
-            return Err(self.err_ctx.take_errors());
+            return Err(());
         }
 
-        Ok(())
+        Ok(TypeContext {
+            types: self.types,
+            _m: &(),
+        })
     }
 
     fn item(&mut self, item: &mut Item<'s, TypeId>) {
@@ -214,8 +249,8 @@ impl<'s> Analyzer<'s> {
                 decl_span,
                 ret_type,
             }) => {
-                for (arg, typ, _) in args {
-                    self.variables.insert(arg.to_owned(), *typ);
+                for (arg, typ, span) in args {
+                    self.variables.insert(arg.to_owned(), (*typ, span.clone()));
                 }
 
                 let has_return = self.body(body, *ret_type, decl_span);
@@ -247,8 +282,8 @@ impl<'s> Analyzer<'s> {
 
                     let name = format!("{}::{}", struct_name, name);
 
-                    for (arg, typ, _) in args {
-                        self.variables.insert(arg.to_owned(), typ.clone());
+                    for (arg, typ, span) in args {
+                        self.variables.insert(arg.to_owned(), (*typ, span.clone()));
                     }
 
                     let has_return = self.body(body, *ret_type, decl_span);
@@ -270,11 +305,7 @@ impl<'s> Analyzer<'s> {
             Item::ExternLib(_lib) => (), // TODO: maybe?
             Item::MemorySegment { .. } => {}
             Item::Enum { .. } => {}
-            Item::Struct {
-                name,
-                decl_span,
-                fields,
-            } => {}
+            Item::Struct { .. } => {}
         }
     }
 
@@ -324,13 +355,16 @@ impl<'s> Analyzer<'s> {
                         .error(var_span.clone())
                         .with_message("unexpected type")
                         .with_label(expr.span.clone(), expr_msg)
-                        .with_note(var_span.clone(), "variable defined here")
+                        .with_addition(var_span.clone(), "variable defined here")
                         .report();
                 }
 
                 if self
                     .variables
-                    .insert(var.to_owned(), expr_type.unwrap_or(TypeId::unit()))
+                    .insert(
+                        var.to_owned(),
+                        (expr_type.unwrap_or(TypeId::unit()), var_span.clone()),
+                    )
                     .is_some()
                 {
                     self.err_ctx
@@ -350,13 +384,13 @@ impl<'s> Analyzer<'s> {
                 let decl_type = match var {
                     Assignable::Var(var) => self.check_var(var, var_span),
                     Assignable::Ptr(ptr, size) => {
-                        if let Some(typeid) = self.check_var(*ptr, var_span) {
+                        if let Some((typeid, decl_span)) = self.check_var(ptr, var_span) {
                             let typ = self.check_ptr(typeid, var_span);
                             if let Some(typ) = typ.as_ref() {
                                 *size = Some(VregSize::from_bytes(self.types.size_of(*typ)));
                             }
 
-                            typ
+                            typ.map(|t| (t, decl_span))
                         } else {
                             None
                         }
@@ -384,9 +418,14 @@ impl<'s> Analyzer<'s> {
                                     if let TypeKind::Struct { qualifier, fields } =
                                         &value_typeinfo.kind
                                     {
-                                        let field_type = fields.iter().find_map(|(n, t, _, _)| {
-                                            if n == member { Some(t.clone()) } else { None }
-                                        });
+                                        let field_type =
+                                            fields.iter().find_map(|(n, t, _, field_span)| {
+                                                if n == member {
+                                                    Some((*t, field_span.clone()))
+                                                } else {
+                                                    None
+                                                }
+                                            });
 
                                         if field_type.is_none() {
                                             self.err_ctx
@@ -436,15 +475,18 @@ impl<'s> Analyzer<'s> {
                 };
 
                 if let Some(assign_type) = assign_type
-                    && let Some(decl_type) = decl_type
+                    && let Some((decl_type, decl_span)) = decl_type
                     && assign_type != decl_type
                 {
-                    let decl_msg = format!("this is of type {}", self.types.display(decl_type));
-                    let assign_msg = format!("this is of type {}", self.types.display(assign_type));
+                    let assign_msg = format!(
+                        "expected type {}, found type {}",
+                        self.types.display(decl_type),
+                        self.types.display(assign_type)
+                    );
                     self.err_ctx
                         .error(combine_span(var_span, &expr.span))
                         .with_message("mismatched types")
-                        .with_note(var_span.clone(), decl_msg)
+                        .with_addition(decl_span.clone(), "variable defined here")
                         .with_label(expr.span.clone(), assign_msg)
                         .report();
                 }
@@ -519,9 +561,7 @@ impl<'s> Analyzer<'s> {
 
                 self.body(body, fn_ret_type, fn_decl_span) || next_has_ret
             }
-            IfElse::Else { body } => {
-                return self.body(body, fn_ret_type, fn_decl_span);
-            }
+            IfElse::Else { body } => self.body(body, fn_ret_type, fn_decl_span),
         }
     }
 
@@ -548,10 +588,10 @@ impl<'s> Analyzer<'s> {
             ExprInner::Bool(_) => Some(TypeId::bool()),
             ExprInner::EnumVariant(_) => expr.typeid,
 
-            ExprInner::Ident(var) => self.check_var(var, &expr.span),
+            ExprInner::Ident(var) => self.check_var(var, &expr.span).map(|(t, _)| t),
             ExprInner::Pointer(var) => self
                 .check_var(var, &expr.span)
-                .map(|typeid| self.types.ptr_type_to(typeid)),
+                .map(|(typeid, _)| self.types.ptr_type_to(typeid)),
             ExprInner::Deref(var, typeid) => {
                 // *typeid = self.check_ptr(var, &expr.span);
                 if let Some(expr_typeid) = self.expression(var, None) {
@@ -626,7 +666,7 @@ impl<'s> Analyzer<'s> {
                         let sign2 = self.types.get(type2).sign();
                         if sign1 == sign2 {
                             *expr_sign = sign1;
-                            expr.typeid = Some(type1.clone());
+                            expr.typeid = Some(type1);
                             return Some(TypeId::bool());
                         }
 
@@ -831,7 +871,7 @@ impl<'s> Analyzer<'s> {
                     FnPtr::Expr(expr) => {
                         if let Expression {
                             inner: ExprInner::MemberAccess(parent, member, _),
-                            typeid: typ,
+                            typeid: _,
                             span,
                         } = expr.as_mut()
                             && let Some(parent_type) = self.expression(parent, None)
@@ -858,18 +898,6 @@ impl<'s> Analyzer<'s> {
                             None
                         }
                     }
-                    _ => {
-                        self.err_ctx
-                            .error(expr.span.clone())
-                            .with_message("invalid function call")
-                            .with_label(
-                                expr.span.clone(),
-                                "expected function name or associated method",
-                            )
-                            .report();
-
-                        None
-                    }
                 };
 
                 let call_types: Vec<(TypeId, Span)> = call_args
@@ -878,8 +906,11 @@ impl<'s> Analyzer<'s> {
                     .collect();
 
                 if let Some(fn_name) = fn_name {
-                    let typeid = if let Some((fn_decl_span, ret_type, decl_args)) =
-                        self.functions.get(fn_name.as_ref())
+                    let typeid = if let Some(FnEntry {
+                        decl_span: fn_decl_span,
+                        ret_type,
+                        args: decl_args,
+                    }) = self.functions.get(fn_name.as_ref())
                     {
                         if decl_args.len() != call_args.len() {
                             self.err_ctx
@@ -893,7 +924,7 @@ impl<'s> Analyzer<'s> {
                                         call_args.len()
                                     ),
                                 )
-                                .with_note(fn_decl_span.clone(), "function defined here")
+                                .with_addition(fn_decl_span.clone(), "function defined here")
                                 .report();
                         }
 
@@ -911,7 +942,7 @@ impl<'s> Analyzer<'s> {
                                     .error(call_span.clone())
                                     .with_message("incompatible types")
                                     .with_label(call_span.clone(), call_msg)
-                                    .with_note(decl_span.clone(), decl_msg)
+                                    .with_addition(decl_span.clone(), decl_msg)
                                     .report();
                             }
                         }
@@ -969,7 +1000,10 @@ impl<'s> Analyzer<'s> {
                                     .error(init_expr.span.clone())
                                     .with_message("invalid expression type")
                                     .with_label(init_expr.span.clone(), msg)
-                                    .with_note(field_def_span.clone(), "field type defined here")
+                                    .with_addition(
+                                        field_def_span.clone(),
+                                        "field type defined here",
+                                    )
                                     .report();
                             }
                         } else {
@@ -1018,7 +1052,7 @@ impl<'s> Analyzer<'s> {
                 }
             }
 
-            ExprInner::SizeOf(typ) => Some(TypeId::u64()),
+            ExprInner::SizeOf(_) => Some(TypeId::u64()),
         };
 
         expr.typeid = typeid;
@@ -1066,9 +1100,9 @@ impl<'s> Analyzer<'s> {
         None
     }
 
-    fn check_var(&mut self, symbol: &str, span: &Span) -> Option<TypeId> {
+    fn check_var(&mut self, symbol: &str, span: &Span) -> Option<(TypeId, Span)> {
         if let Some(typ) = self.variables.get(symbol).or(self.globals.get(symbol)) {
-            return Some(*typ);
+            return Some(typ.clone());
         }
 
         self.err_ctx

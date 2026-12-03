@@ -1,7 +1,6 @@
 use std::{
-    ffi::{CStr, CString},
+    ffi::CString,
     fs::{File, Permissions},
-    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::ExitStatus,

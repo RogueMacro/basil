@@ -1,19 +1,17 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
 };
 
-use colored::Colorize;
 use num_derive::{FromPrimitive, ToPrimitive};
-use num_traits::FromPrimitive;
 use strum::EnumIter;
 use ux::u12;
 
 use crate::{
-    ir::{BasicBlock, Label, Op, Operation, Terminator, VirtualReg, VregSize, lifetime::Lifetime},
+    ir::{VirtualReg, VregSize},
     synthesize::arch::arm::{
-        ArmAssembler, InstMarker,
-        instr::{self, BranchOffset, EitherOffset, EitherReg, Input, Inst},
+        InstMarker,
+        instr::{EitherOffset, EitherReg, Inst},
     },
 };
 
@@ -104,74 +102,6 @@ impl fmt::Display for Register {
     }
 }
 
-/// Used in register allocation when mapping a virtual register to a physical register. This
-/// protects a register if using the register for a value requires loading that value from stack,
-/// saving the existing register value to the stack, or both.
-///
-/// To use this register in an operation, call the [unwrap()](Self::unwrap) method.
-#[derive(Debug, Clone, Copy)]
-pub enum RegisterGuard {
-    Ready(Register),
-    Load { load: u12, reg: Register },
-    Save { save: u12, reg: Register },
-    SaveAndLoad { save: u12, load: u12, reg: Register },
-}
-
-impl RegisterGuard {
-    /// Returns the register that this guard protects.
-    ///
-    /// Do not use this register if you are not sure it doesn't overwrite a value and where the
-    /// virtual register is located.
-    pub fn inner_reg(&self) -> Register {
-        match *self {
-            RegisterGuard::Ready(reg) => reg,
-            RegisterGuard::Load { load: _, reg } => reg,
-            RegisterGuard::Save { save: _, reg } => reg,
-            RegisterGuard::SaveAndLoad {
-                save: _,
-                load: _,
-                reg,
-            } => reg,
-        }
-    }
-
-    /// Unwraps the inner register by potentially emitting a load and/or store instruction. Calling
-    /// this function will ensure the value ends up in the returned register, and that the old
-    /// value in the register is saved to the stack if necessary.
-    pub fn unwrap(&self, asm: &mut ArmAssembler) -> Register {
-        panic!("unwrap reg guard")
-        // match *self {
-        //     Self::Ready(reg) => reg,
-        //     Self::Load { load, reg } => {
-        //         asm.emit(instr::Load {
-        //             base: Reg::SP,
-        //             offset: load,
-        //             dest: reg,
-        //         });
-        //         reg
-        //     }
-        //     Self::Save { save, reg } => {
-        //         asm.emit_stack_store(save, reg);
-        //         reg
-        //     }
-        //     Self::SaveAndLoad { save, load, reg } => {
-        //         asm.emit(instr::Store {
-        //             base: Reg::SP,
-        //             offset: Input::Imm(save),
-        //             register: reg,
-        //         });
-        //
-        //         asm.emit(instr::Load {
-        //             base: Reg::SP,
-        //             offset: load,
-        //             dest: reg,
-        //         });
-        //         reg
-        //     }
-        // }
-    }
-}
-
 /// Location of a virtual register at any given time.
 #[derive(Debug, Clone, Copy)]
 pub enum Location {
@@ -229,7 +159,8 @@ impl Stack {
             + self.tmp_offset
     }
 
-    pub fn free(&mut self, vreg: VirtualReg) {
+    /// TODO
+    pub fn _free(&mut self, vreg: VirtualReg) {
         let offset = self.map.remove(&vreg).unwrap();
         self.free_slots.retain(|o| *o != offset);
     }
@@ -321,7 +252,7 @@ pub fn allocate(
             Inst::Load {
                 base,
                 offset,
-                dest,
+                dest: _,
                 size,
             } => {
                 if matches!(base, EitherReg::Phys(Register::SP)) {

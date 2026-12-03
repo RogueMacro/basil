@@ -66,60 +66,64 @@ fn itos(number: i64) -> *char {
 
 
 struct String {
-  data: *char,
-  length: u64,
-  capacity: u64
+    data: *char,
+    length: u64,
+    capacity: u64
 }
 
 impl String {
-  fn with_capacity(cap: u64) -> *String {
-    data := std::alloc::alloc(cap * sizeof(char)) as *char;
-    return [String] {
-        data: data,
-        length: 0,
-        capacity: cap
-    };
-  }
-
-  fn from(str: *char) -> *std::String {
-    string := std::alloc::alloc(sizeof(std::String)) as *std::String;
-
-    len := std::strlen(str) as u64;
-    data := std::alloc::alloc(len) as *char;
-    i := 0u64;
-    while i < len {
-      data[i] = str[i];
-      i += 1;
+    fn new() -> *String {
+        return String::with_capacity(64u64);
     }
 
-    string.data = data;
-    string.length = len;
-    string.capacity = len;
-    return string;
-  }
-
-  fn reserve(self: *String, additional: u64) {
-    total := self.length + additional;
-    if total > self.capacity {
-      self.capacity = max(self.capacity * 2, total);
-      new_data := std::alloc::alloc(self.capacity * sizeof(char)) as *char;
-      copy(self.data as *i8, new_data as *i8, self.length);
-      self.data = new_data;
+    fn with_capacity(cap: u64) -> *String {
+        data := std::alloc::alloc(cap * sizeof(char)) as *char;
+        return [String] {
+            data: data,
+            length: 0,
+            capacity: cap
+        };
     }
-  }
 
-  fn push(self: *String, c: char) {
-    self.reserve(1u64);
-    self.data[self.length] = c;
-    self.length += 1;
-  }
+    fn from(str: *char) -> *std::String {
+        string := std::alloc::alloc(sizeof(std::String)) as *std::String;
 
-  fn extend(self: *String, string: *String) {
-    self.reserve(string.length);
-    self_end := (self.data as u64 + self.length) as *char;
-    copy(string.data as *i8, self_end as *i8, string.length);
-    self.length += string.length;
-  }
+        len := std::strlen(str) as u64;
+        data := std::alloc::alloc(len) as *char;
+        i := 0u64;
+        while i < len {
+        data[i] = str[i];
+        i += 1;
+        }
+
+        string.data = data;
+        string.length = len;
+        string.capacity = len;
+        return string;
+    }
+
+    fn reserve(self: *String, additional: u64) {
+        total := self.length + additional;
+        if total > self.capacity {
+        self.capacity = max(self.capacity * 2, total);
+        new_data := std::alloc::alloc(self.capacity * sizeof(char)) as *char;
+        copy(self.data as *i8, new_data as *i8, self.length);
+        self.data = new_data;
+        }
+    }
+
+    fn push(self: *String, c: char) {
+        self.reserve(1u64);
+        self.data[self.length] = c;
+        self.length += 1;
+    }
+
+    fn extend(self: *String, string: *String) {
+        self.reserve(string.length);
+        self_end := (self.data as u64 + self.length) as *char;
+        copy(string.data as *i8, self_end as *i8, string.length);
+        self.length += string.length;
+    }
 }
 
 fn max(a: u64, b: u64) -> u64 {

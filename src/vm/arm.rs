@@ -1,3 +1,5 @@
+#![allow(warnings)]
+
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -12,11 +14,10 @@ use crossterm::{
 };
 use ratatui::{
     DefaultTerminal, Frame,
-    buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Style, Stylize},
     symbols::border,
-    text::{Line, Text},
+    text::Line,
     widgets::{
         Block, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget,
         Widget,
@@ -527,12 +528,12 @@ impl VM {
 
                 self.registers.insert(dest.expect_phys(), result);
             }
-            Inst::Adrp { page_addr, dest } => match page_addr {
-                PageAddr::Fixed(i21) => todo!(),
-                PageAddr::String(offset) => {
+            Inst::Adrp { page_addr, dest: _ } => match page_addr {
+                PageAddr::Fixed(_i21) => todo!(),
+                PageAddr::String(_offset) => {
                     //todo
                 }
-                PageAddr::Bss(offset) => {
+                PageAddr::Bss(_offset) => {
                     //todo
                 }
             },
@@ -542,7 +543,7 @@ impl VM {
                     BranchOffset::Fixed(offset) => {
                         self.current_inst = (self.current_inst as i32 + *offset) as usize
                     }
-                    BranchOffset::Dynamic(label) => todo!(),
+                    BranchOffset::Dynamic(_label) => todo!(),
                 }
             }
             Inst::BranchLink { offset } => match offset {
@@ -572,7 +573,7 @@ impl VM {
                         BranchOffset::Fixed(offset) => {
                             self.current_inst = (self.current_inst as i32 + *offset) as usize
                         }
-                        BranchOffset::Dynamic(label) => todo!(),
+                        BranchOffset::Dynamic(_label) => todo!(),
                     }
                 }
             }
@@ -617,7 +618,7 @@ impl VM {
                     VregSize::Halfword => u16::from_le_bytes(bytes.try_into().unwrap()) as u64,
                     VregSize::Word => u32::from_le_bytes(bytes.try_into().unwrap()) as u64,
                     VregSize::Doubleword => u64::from_le_bytes(bytes.try_into().unwrap()),
-                    VregSize::Bytes(bytes) => panic!(),
+                    VregSize::Bytes(_bytes) => panic!(),
                 };
 
                 self.registers.insert(*dest, value);
@@ -626,7 +627,7 @@ impl VM {
                 base,
                 first,
                 second,
-                offset,
+                offset: _,
             } => {
                 let addr = *self.registers.get(base).unwrap() as usize;
                 // let offset = Into::<i8>::into(*offset) as u64;
@@ -756,7 +757,7 @@ fn display_inst(
     inst: &Inst,
     inst_offset: usize,
     strings: &[(usize, String)],
-    str_offsets: &HashMap<StrId, usize>,
+    _str_offsets: &HashMap<StrId, usize>,
 ) -> String {
     match inst {
         _ => todo!(),
@@ -795,7 +796,7 @@ fn display_inst(
             format!("and {}, {}, {}", dest, a, b)
         }
         Inst::Adrp { page_addr, dest } => match page_addr {
-            PageAddr::Fixed(i21) => todo!(),
+            PageAddr::Fixed(_i21) => todo!(),
             PageAddr::String(_) => {
                 format!("adrp {}, ? ; string table", dest)
             }
@@ -804,19 +805,19 @@ fn display_inst(
         Inst::Branch { offset } => match offset {
             BranchOffset::Fixed(offset) => format!("b {}", fmt_offset(inst_offset, *offset)),
             // BranchOffset::Fixed(offset) => format!("b 0x{:08x}", inst_offset as i32 + *offset * 4),
-            BranchOffset::Dynamic(label) => panic!(),
+            BranchOffset::Dynamic(_label) => panic!(),
         },
-        Inst::BranchCond { offset, cond } => todo!(),
+        Inst::BranchCond { offset: _, cond: _ } => todo!(),
         Inst::BranchLink { offset } => match offset {
             FnOffset::Fixed(offset) => format!("bl {}", fmt_offset(inst_offset, *offset)),
             FnOffset::Dynamic(name) => format!("bl \"{}\"", name),
         },
-        Inst::BranchNotZero { offset, reg } => todo!(),
+        Inst::BranchNotZero { offset: _, reg: _ } => todo!(),
         Inst::BranchZero { offset, reg } => match offset {
             BranchOffset::Fixed(offset) => {
                 format!("cbz {}, {}", reg, fmt_offset(inst_offset, *offset))
             }
-            BranchOffset::Dynamic(label) => panic!(),
+            BranchOffset::Dynamic(_label) => panic!(),
         },
         Inst::Cmp { a, b } => format!("cmp {}, {}", a, b),
         Inst::CmpImm { val, imm } => format!("cmp {}, #{:#x}", val, imm),
@@ -963,9 +964,9 @@ fn display_inst(
         Inst::Svc { imm } => format!("svc #{:#x}", imm),
         Inst::Syscall => String::from("svc #0x80"),
 
-        Inst::Placeholder(terminator) => todo!(),
+        Inst::Placeholder(_terminator) => todo!(),
         Inst::BeginFnCall {
-            reserved_stack_size,
+            reserved_stack_size: _,
         } => todo!(),
         Inst::EndFnCall => todo!(),
         // inst => panic!("forgot to implement instruction {:?}", inst),

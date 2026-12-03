@@ -1,5 +1,5 @@
 use std::{
-    io::{self, Stderr, Stdout},
+    io::{self},
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     time::Instant,
@@ -8,7 +8,7 @@ use std::{
 use basil::{
     Compiler,
     synthesize::{
-        arch::{Assembler, LinkableCode, arm::ArmAssembler},
+        arch::{LinkableCode, arm::ArmAssembler},
         exe::mac::AppleExecutable,
     },
 };
@@ -32,12 +32,18 @@ enum Command {
 
         #[arg(long = "ir", help = "Show intermediate representation")]
         ir: bool,
+
+        #[arg(long = "colorful", short = 'c', help = "Enable colorful errors")]
+        colorful: bool,
     },
     Run {
         file: PathBuf,
 
         #[arg(long = "vm", help = "Run the ARM instruction using a debug VM")]
         vm: bool,
+
+        #[arg(long = "colorful", short = 'c', help = "Enable colorful errors")]
+        colorful: bool,
     },
 }
 
@@ -56,27 +62,32 @@ fn main() -> Result<(), Error> {
 
 fn cli(args: Cli) -> Result<(), Error> {
     match args.command {
-        Command::Build { file, asm, ir } => {
-            build(&file, asm, ir)?;
+        Command::Build {
+            file,
+            asm,
+            ir,
+            colorful,
+        } => {
+            build(&file, asm, ir, colorful)?;
         }
-        Command::Run { file, vm } => {
-            build_and_run(&file, vm)?;
+        Command::Run { file, vm, colorful } => {
+            build_and_run(&file, vm, colorful)?;
         }
     }
 
     Ok(())
 }
 
-fn build_and_run(file: &Path, use_vm: bool) -> Result<(), Error> {
+fn build_and_run(file: &Path, use_vm: bool, colorful: bool) -> Result<(), Error> {
     if use_vm {
-        let code = build_vm(file)?;
+        let code = build_vm(file, colorful)?;
 
         println!("{:>12} Arm VM", "Launching".bright_green().bold());
         basil::vm::arm::debug_tui(code);
         return Ok(());
     }
 
-    let exe = build(file, false, false)?;
+    let exe = build(file, false, false, colorful)?;
 
     println!(
         "{:>12} `{}`",
@@ -99,7 +110,7 @@ fn build_and_run(file: &Path, use_vm: bool) -> Result<(), Error> {
     std::process::exit(status.code().unwrap_or(-1));
 }
 
-fn build_vm(file: &Path) -> Result<LinkableCode<ArmAssembler>, Error> {
+fn build_vm(file: &Path, colorful: bool) -> Result<LinkableCode<ArmAssembler>, Error> {
     let Some(module) = file.file_stem() else {
         return Err(Error::InvalidFile);
     };
@@ -110,41 +121,46 @@ fn build_vm(file: &Path) -> Result<LinkableCode<ArmAssembler>, Error> {
         module.to_string_lossy(),
     );
 
-    let compiler = Compiler::<AppleExecutable, ArmAssembler>::default();
+    let compiler = Compiler::<AppleExecutable, ArmAssembler>::new(colorful);
 
     compiler
         .compile_for_vm(file)
         .map_err(Error::CompilationFailed)
 }
 
-fn build(file: &Path, asm: bool, ir: bool) -> Result<PathBuf, Error> {
+fn build(file: &Path, asm: bool, ir: bool, colorful: bool) -> Result<PathBuf, Error> {
     let Some(module) = file.file_stem() else {
         return Err(Error::InvalidFile);
     };
 
-    println!(
+    print!(
         "{:>12} {}",
         "Compiling".bright_green().bold(),
         module.to_string_lossy(),
     );
 
-    let compiler = Compiler::<AppleExecutable, ArmAssembler>::default();
+    let compiler = Compiler::<AppleExecutable, ArmAssembler>::new(colorful);
 
     let out_path = basil::files::target_mod(module)?;
 
     let start = Instant::now();
     if let Err(error_count) = compiler.compile(file, &out_path, ir) {
+        println!(
+            "\r{:>12} {}",
+            "Failed".bright_red().bold(),
+            module.to_string_lossy()
+        );
         return Err(Error::CompilationFailed(error_count));
     }
     let end = Instant::now();
     let dur = end - start;
 
-    // println!(
-    //     "\r{:>12} {} in {:.2}s",
-    //     "Compiled".bright_green().bold(),
-    //     module.to_string_lossy(),
-    //     dur.as_secs_f32(),
-    // );
+    println!(
+        "\r{:>12} {} in {:.2}s",
+        "Compiled".bright_green().bold(),
+        module.to_string_lossy(),
+        dur.as_secs_f32(),
+    );
 
     if asm {
         print_assembly(&out_path);

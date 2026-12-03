@@ -118,11 +118,13 @@ impl TypeInfo {
     }
 }
 
+type StructFields = Vec<(String, TypeId, u64, Span)>;
+
 #[derive(Debug, Clone)]
 pub enum TypeKind {
     Struct {
         qualifier: String,
-        fields: Vec<(String, TypeId, u64, Span)>,
+        fields: StructFields,
     },
     Enum {
         qualifier: String,
@@ -132,6 +134,7 @@ pub enum TypeKind {
     Primitive(Primitive),
 }
 
+#[derive(Default)]
 pub struct TypeMap {
     map: HashMap<TypeId, TypeInfo>,
 }
@@ -139,12 +142,6 @@ pub struct TypeMap {
 const PTR_HASH_VAL: u64 = 1779033703;
 
 impl TypeMap {
-    pub fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-        }
-    }
-
     // pub fn make_typeid<F: FnOnce() -> TypeInfo>(&mut self, qualifier: &str, default: F) -> TypeId {
     //     let typeid = TypeId::from_str(qualifier);
     //     self.get_or_insert_with(typeid, default);
@@ -509,10 +506,12 @@ impl<'s, 'e> Resolver<'e> {
                     Item::ExternLib(_) => todo!(),
                     Item::MemorySegment {
                         name,
-                        typ: (typ, span),
+                        typ: (typ, type_span),
+                        span,
                     } => Item::MemorySegment {
                         name,
-                        typ: self.resolve_type(&mangled_path, &imports, typ, span),
+                        typ: self.resolve_type(&mangled_path, &imports, typ, type_span),
+                        span,
                     },
                     Item::Struct {
                         name,
@@ -862,10 +861,10 @@ impl<'s, 'e> Resolver<'e> {
         mangled_path: &str,
         imports: &[(&str, Span)],
         fnptr: FnPtr<'s, (ParsedType<'s>, Span)>,
-        span: Span,
+        _span: Span,
     ) -> FnPtr<'s, TypeId> {
         match fnptr {
-            FnPtr::Named(path) => {
+            FnPtr::Named(_path) => {
                 panic!()
             }
             FnPtr::Expr(expr) => {
@@ -1006,7 +1005,7 @@ impl<'s, 'e> Resolver<'e> {
 fn struct_def_size(
     types: &mut TypeMap,
     typeid: TypeId,
-    struct_fields: &mut HashMap<TypeId, (String, Vec<(String, TypeId, u64, Span)>)>,
+    struct_fields: &mut HashMap<TypeId, (String, StructFields)>,
 ) -> u64 {
     if let Some(type_info) = types.map.get(&typeid) {
         return type_info.size;

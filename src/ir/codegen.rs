@@ -11,8 +11,8 @@ use crate::{
             Item as AstItem, LogicalOp, Statement,
         },
         semantics::{
-            Analyzer, ValidAST,
-            types::{ParsedType, Sign, TypeId, TypeKind, TypeMap},
+            TypeContext, ValidAST,
+            types::{Sign, TypeId, TypeKind},
         },
     },
     ir::{BasicBlock, Condition, IR, Item, Label, Op, SourceVal, Terminator, VirtualReg, VregSize},
@@ -21,7 +21,7 @@ use crate::{
 pub const ALLOC_FN: &str = "std::alloc::alloc";
 
 impl<'s> IR<'s> {
-    pub fn generate(ast: ValidAST<'s>, analyzer: &Analyzer<'s>) -> IR<'s> {
+    pub fn generate(ast: ValidAST<'s>, analyzer: &TypeContext<'s>) -> IR<'s> {
         let ast = ast.0;
 
         let mut ir = IR::default();
@@ -85,7 +85,11 @@ impl<'s> IR<'s> {
                     }
                 }
 
-                AstItem::MemorySegment { name, typ: typeid } => {
+                AstItem::MemorySegment {
+                    name,
+                    typ: typeid,
+                    span: _,
+                } => {
                     let type_size = analyzer.types.size_of(typeid);
                     ir.static_mem.alloc(name, typeid, type_size);
                 }
@@ -103,7 +107,7 @@ impl<'s> IR<'s> {
 }
 
 struct BlockBuilder<'ir, 'a, 's> {
-    analyzer: &'a Analyzer<'s>,
+    type_ctx: &'a TypeContext<'s>,
     ir: &'ir mut IR<'s>,
 
     blocks: Vec<BasicBlock>,
@@ -123,7 +127,7 @@ struct BlockBuilder<'ir, 'a, 's> {
 
 impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
     pub fn new(
-        analyzer: &'a Analyzer<'s>,
+        type_ctx: &'a TypeContext<'s>,
         ir: &'ir mut IR<'s>,
         initial_args: Vec<(&'s str, VirtualReg)>,
     ) -> Self {
@@ -144,7 +148,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
         // let stack_size = (stack.len() as u32) * 8;
 
         Self {
-            analyzer,
+            type_ctx,
             ir,
 
             blocks: Vec::new(),
@@ -229,7 +233,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
                     }
 
                     let size =
-                        VregSize::from_bytes(self.analyzer.types.size_of(expr.typeid.unwrap()));
+                        VregSize::from_bytes(self.type_ctx.types.size_of(expr.typeid.unwrap()));
 
                     let is_construct = matches!(expr.inner, ExprInner::Construct { .. });
 
@@ -253,7 +257,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
 
                 Statement::Assign { var, expr, .. } => {
                     let size =
-                        VregSize::from_bytes(self.analyzer.types.size_of(expr.typeid.unwrap()));
+                        VregSize::from_bytes(self.type_ctx.types.size_of(expr.typeid.unwrap()));
                     let src = self.flatten_expr(expr, None);
 
                     match var {
@@ -270,7 +274,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
                                     dest: ptr,
                                 });
 
-                                let size = self.analyzer.types.size_of(typeid);
+                                let size = self.type_ctx.types.size_of(typeid);
                                 if size <= 8 {
                                     self.block_ops.push(Op::StorePointer {
                                         src,
@@ -346,13 +350,13 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
                         }
                         Assignable::MemberAccess(parent, member) => {
                             let TypeKind::Pointer(value_typeid) =
-                                self.analyzer.types.get(parent.typeid.unwrap()).kind
+                                self.type_ctx.types.get(parent.typeid.unwrap()).kind
                             else {
                                 panic!()
                             };
 
                             let offset = self
-                                .analyzer
+                                .type_ctx
                                 .types
                                 .offset_of_member(value_typeid, member)
                                 .unwrap();
@@ -496,11 +500,11 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
         expr: Expression<'s, TypeId>,
         dest: Option<VirtualReg>,
     ) -> SourceVal {
-        let type_size = self.analyzer.types.size_of(expr.typeid.unwrap());
+        let type_size = self.type_ctx.types.size_of(expr.typeid.unwrap());
         let type_size = VregSize::from_bytes(type_size);
 
         match expr.inner {
-            ExprInner::Const(num, explicit_type) => SourceVal::Immediate(num),
+            ExprInner::Const(num, _explicit_type) => SourceVal::Immediate(num),
             ExprInner::Character(c) => SourceVal::Immediate(c as u64),
             ExprInner::String(string) => {
                 let str_id = self.ir.insert_str_literal(string);
@@ -543,7 +547,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
 
                 // self.load_var(var, ptr);
 
-                let size = self.analyzer.types.size_of(typ.unwrap());
+                let size = self.type_ctx.types.size_of(typ.unwrap());
                 if size > 8 {
                     todo!()
                 }
@@ -752,20 +756,20 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
                 let typeid = typeid.unwrap();
 
                 let offset = self
-                    .analyzer
+                    .type_ctx
                     .types
                     .offset_of_member(typeid, member)
                     .unwrap_or_else(|| {
                         panic!(
                             "type {} does not have member {}",
-                            self.analyzer.types.display(typeid),
+                            self.type_ctx.types.display(typeid),
                             member
                         )
                     });
 
                 let dest = dest.unwrap_or_else(|| self.get_vreg(type_size));
 
-                if self.analyzer.types.get(parent.typeid.unwrap()).is_ptr() {
+                if self.type_ctx.types.get(parent.typeid.unwrap()).is_ptr() {
                     let parent = self.flatten_expr(*parent, None);
                     let parent_vreg = self.src_to_vreg(parent);
 
@@ -821,7 +825,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
             } => {
                 // TODO: get rid of VregSize, just use u32 instead
 
-                let type_size = VregSize::Bytes(self.analyzer.types.size_of(typeid));
+                let type_size = VregSize::Bytes(self.type_ctx.types.size_of(typeid));
 
                 if !heap {
                     let dest = dest.unwrap_or_else(|| {
@@ -865,7 +869,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
             }
 
             ExprInner::SizeOf(typ) => {
-                let size = self.analyzer.types.size_of(typ);
+                let size = self.type_ctx.types.size_of(typ);
                 SourceVal::Immediate(size)
             }
         }
@@ -878,7 +882,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
         placement: ConstructPlacement,
     ) {
         for (name, expr) in fields {
-            let field_offset = self.analyzer.types.offset_of_member(typeid, name).unwrap() as u32;
+            let field_offset = self.type_ctx.types.offset_of_member(typeid, name).unwrap() as u32;
 
             match expr.inner {
                 ExprInner::Construct {
@@ -899,7 +903,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
                             let ptr_vreg = self.get_vreg(VregSize::Doubleword);
 
                             self.block_ops.push(Op::Assign {
-                                src: SourceVal::Immediate(self.analyzer.types.size_of(typeid)),
+                                src: SourceVal::Immediate(self.type_ctx.types.size_of(typeid)),
                                 dest: size_vreg,
                             });
                             self.block_ops.push(Op::Call {
@@ -971,7 +975,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
                     // }
                 }
                 _ => {
-                    let field_size = self.analyzer.types.size_of(expr.typeid.unwrap());
+                    let field_size = self.type_ctx.types.size_of(expr.typeid.unwrap());
                     assert!(field_size <= 8); // if bigger, copy all bytes
 
                     let field_size = VregSize::from_bytes(field_size);
@@ -1006,7 +1010,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
                 dest: ptr,
             });
 
-            let size = self.analyzer.types.size_of(typeid);
+            let size = self.type_ctx.types.size_of(typeid);
             if size > 8 {
                 todo!()
             }
@@ -1023,7 +1027,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
 
         if let Some(&offset) = self.proc_args.get(&vreg) {
             self.block_ops.push(Op::LoadArg { offset, dest });
-        } else if let Some(offset) = self.ir.static_mem.get(var) {
+        } else if let Some(_offset) = self.ir.static_mem.get(var) {
             todo!()
         } else {
             let offset = self.get_stack_offset(var);
@@ -1073,7 +1077,7 @@ impl<'ir, 'a, 's> BlockBuilder<'ir, 'a, 's> {
             ExprInner::MemberAccess(expr, member, typeid) => {
                 self.stack_offset_of_expr(*expr)
                     + self
-                        .analyzer
+                        .type_ctx
                         .types
                         .offset_of_member(typeid.unwrap(), member)
                         .unwrap() as u32

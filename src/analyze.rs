@@ -1,95 +1,153 @@
 use std::{
     fmt::{self, Display},
-    fs, io,
-    ops::{Deref, Range},
-    path::PathBuf,
+    ops::Range,
+    path::Path,
     rc::Rc,
 };
 
-use ariadne::{Cache, ColorGenerator, Label, Report, ReportBuilder, ReportKind, Source};
+use ariadne::{ColorGenerator, Label, Report, ReportKind};
 
 use crate::SourceCache;
+
+pub use ariadne;
 
 pub mod ast;
 pub mod lex;
 pub mod semantics;
 
-pub type Span = (Rc<PathBuf>, Range<usize>);
+pub type Span = (Rc<Path>, Range<usize>);
 
 #[derive(Debug)]
-pub struct Error(Box<Report<'static, Span>>);
+pub struct Error {
+    pub kind: ReportKind<'static>,
+    pub code: Option<ErrorCode>,
+    pub msg: Option<String>,
+    pub notes: Vec<String>,
+    pub span: Span,
+    pub labels: Vec<ErrorLabel>,
+}
 
 impl Error {
-    pub fn new(report: Report<'static, Span>) -> Self {
-        Self(Box::new(report))
+    pub fn build<'c>(
+        context: &'c mut ErrorContext,
+        kind: ReportKind<'static>,
+        span: Span,
+    ) -> ErrorBuilder<'c> {
+        ErrorBuilder {
+            context,
+            error: Box::new(Error {
+                kind,
+                code: None,
+                msg: None,
+                notes: vec![],
+                span,
+                labels: vec![],
+            }),
+        }
+    }
+
+    pub fn to_report(&self) -> Report<'static, Span> {
+        let mut builder = Report::build(self.kind, self.span.clone());
+
+        if let Some(code) = self.code {
+            builder = builder.with_code(code);
+        }
+
+        if let Some(msg) = &self.msg {
+            builder.set_message(msg);
+        }
+
+        builder.with_notes(&self.notes);
+        builder
+            .with_labels(self.labels.iter().map(|l| {
+                Label::new(l.span.clone())
+                    .with_message(l.msg.clone())
+                    .with_color(l.color)
+            }))
+            .finish()
     }
 }
 
-impl Deref for Error {
-    type Target = Report<'static, Span>;
-
-    fn deref(&self) -> &Self::Target {
-        self.0.as_ref()
-    }
+#[derive(Debug)]
+pub struct ErrorLabel {
+    pub span: Span,
+    pub msg: String,
+    pub color: ariadne::Color,
 }
 
 pub struct ErrorBuilder<'c> {
-    builder: ReportBuilder<'static, Span>,
     context: &'c mut ErrorContext,
+    error: Box<Error>,
 }
 
 impl<'c> ErrorBuilder<'c> {
     pub fn with_code(mut self, code: ErrorCode) -> Self {
-        self.builder = self.builder.with_code(code);
+        self.error.code = Some(code);
         self
     }
 
     pub fn with_message(mut self, msg: impl ToString) -> Self {
-        self.builder.set_message(msg);
+        self.error.msg = Some(msg.to_string());
         self
     }
 
     pub fn with_label(mut self, span: Span, msg: impl ToString) -> Self {
-        let label = Label::new(span)
-            .with_color(ariadne::Color::BrightRed)
-            // .with_color(self.context.color_gen.next())
-            .with_message(msg);
+        let color = match self.error.kind {
+            ReportKind::Error => self.context.color_error(),
+            ReportKind::Warning => self.context.color_warning(),
+            ReportKind::Advice => self.context.color_advice(),
+            ReportKind::Custom(_, color) => color,
+        };
 
-        self.builder.add_label(label);
+        self.error.labels.push(ErrorLabel {
+            span,
+            msg: msg.to_string(),
+            color,
+        });
 
         self
     }
 
-    pub fn with_note(mut self, span: Span, msg: impl ToString) -> Self {
-        let label = Label::new(span)
-            .with_color(ariadne::Color::BrightBlue)
-            .with_message(msg);
+    pub fn with_addition(mut self, span: Span, msg: impl ToString) -> Self {
+        self.error.labels.push(ErrorLabel {
+            span,
+            msg: msg.to_string(),
+            color: self.context.color_addition(),
+        });
 
-        self.builder.add_label(label);
+        self
+    }
 
+    pub fn with_note(mut self, msg: impl ToString) -> Self {
+        self.error.notes.push(msg.to_string());
         self
     }
 
     pub fn report(self) {
-        let error = Error::new(self.builder.finish());
-        self.context.errors.push(error);
+        self.context.errors.push(*self.error);
     }
 
-    pub fn finish(self) -> Error {
-        Error::new(self.builder.finish())
+    pub fn finish(self) -> Box<Error> {
+        self.error
     }
 }
 
-#[derive(Default)]
 pub struct ErrorContext {
-    color_gen: ColorGenerator,
+    color_gen: Option<ColorGenerator>,
     errors: Vec<Error>,
 }
 
 impl ErrorContext {
-    pub fn new() -> Self {
+    pub fn new(colorful: bool) -> Self {
         Self {
-            color_gen: ColorGenerator::new(),
+            color_gen: if colorful {
+                Some(ColorGenerator::from_state(
+                    [rand::random(), rand::random(), rand::random()],
+                    0.5,
+                ))
+            } else {
+                None
+            },
             errors: Vec::new(),
         }
     }
@@ -109,21 +167,11 @@ impl ErrorContext {
     }
 
     pub fn error(&mut self, span: Span) -> ErrorBuilder<'_> {
-        let builder = Report::build(ReportKind::Error, span);
-
-        ErrorBuilder {
-            builder,
-            context: self,
-        }
+        Error::build(self, ReportKind::Error, span)
     }
 
     pub fn warn(&mut self, span: Span) -> ErrorBuilder<'_> {
-        let builder = Report::build(ReportKind::Warning, span);
-
-        ErrorBuilder {
-            builder,
-            context: self,
-        }
+        Error::build(self, ReportKind::Warning, span)
     }
 
     pub fn report(&mut self, error: Error) {
@@ -140,6 +188,34 @@ impl ErrorContext {
 
     pub fn take_errors(&mut self) -> ErrorVec {
         ErrorVec(std::mem::take(&mut self.errors))
+    }
+
+    pub(self) fn color_error(&mut self) -> ariadne::Color {
+        self.color_gen
+            .as_mut()
+            .map(|cg| cg.next())
+            .unwrap_or(ariadne::Color::BrightRed)
+    }
+
+    pub(self) fn color_warning(&mut self) -> ariadne::Color {
+        self.color_gen
+            .as_mut()
+            .map(|cg| cg.next())
+            .unwrap_or(ariadne::Color::Yellow)
+    }
+
+    pub(self) fn color_advice(&mut self) -> ariadne::Color {
+        self.color_gen
+            .as_mut()
+            .map(|cg| cg.next())
+            .unwrap_or(ariadne::Color::Cyan)
+    }
+
+    pub(self) fn color_addition(&mut self) -> ariadne::Color {
+        self.color_gen
+            .as_mut()
+            .map(|cg| cg.next())
+            .unwrap_or(ariadne::Color::Blue)
     }
 }
 
@@ -163,6 +239,7 @@ impl ErrorVec {
     pub fn dump(&self, sources: &mut SourceCache) {
         for error in &self.0 {
             error
+                .to_report()
                 .eprint(&mut *sources)
                 .expect("couldn't print error message to stderr");
 

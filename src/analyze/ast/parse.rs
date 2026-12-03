@@ -1,10 +1,10 @@
-use std::{borrow::Cow, ops::Range, path::PathBuf, rc::Rc};
+use std::{borrow::Cow, ops::Range, path::Path, rc::Rc};
 
 use crate::analyze::{
     Error, ErrorCode, ErrorContext, Span,
     ast::{
-        AST, ArithmeticOp, Assignable, BitwiseOp, CompareOp, ExprInner, Expression, FnDef, FnPtr,
-        IfElse, Item, LogicalOp, ParsedType, Statement,
+        AST, ArithmeticOp, Assignable, BitwiseOp, CompareOp, ExprInner, Expression, FnArgs, FnDef,
+        FnPtr, IfElse, Item, LogicalOp, ParsedType, Statement,
     },
     lex::{
         Tokens,
@@ -18,16 +18,16 @@ pub struct Parser<'e, 's> {
     source: &'s str,
     ast: AST<'s, (ParsedType<'s>, Span)>,
     err_ctx: &'e mut ErrorContext,
-    src_path: Rc<PathBuf>,
+    src_path: Rc<Path>,
 }
 
 impl<'e, 's> Parser<'e, 's> {
     pub fn parse(
         tokens: Tokens<'s>,
         source: &'s str,
-        src_path: Rc<PathBuf>,
+        src_path: Rc<Path>,
         err_ctx: &'e mut ErrorContext,
-    ) -> Result<AST<'s, (ParsedType<'s>, Span)>, ()> {
+    ) -> AST<'s, (ParsedType<'s>, Span)> {
         let mut parser = Self {
             tokens,
             source,
@@ -40,16 +40,16 @@ impl<'e, 's> Parser<'e, 's> {
             match parser.parse_item() {
                 Ok(Some(item)) => parser.ast.add_item(item),
                 Ok(None) => {}
-                Err(err) => parser.err_ctx.report(err),
+                Err(err) => parser.err_ctx.report(*err),
             }
         }
 
         let ast: AST<'s, (ParsedType<'s>, Span)> = parser.ast;
 
-        Ok(ast)
+        ast
     }
 
-    fn parse_item(&mut self) -> Result<Option<Item<'s, (ParsedType<'s>, Span)>>, Error> {
+    fn parse_item(&mut self) -> Result<Option<Item<'s, (ParsedType<'s>, Span)>>, Box<Error>> {
         let (token, range) = self.expect_take_current()?;
         let Token::Keyword(keyword) = token else {
             while !matches!(
@@ -145,7 +145,7 @@ impl<'e, 's> Parser<'e, 's> {
         }
     }
 
-    fn parse_impl(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_impl(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let (token, decl_range) = self.expect_take_current()?;
         let decl_span = self.span(decl_range);
         let Token::Ident(struct_name) = token else {
@@ -185,7 +185,7 @@ impl<'e, 's> Parser<'e, 's> {
         })
     }
 
-    fn parse_struct(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_struct(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let (token, decl_range) = self.expect_take_current()?;
         let decl_span = self.span(decl_range);
         let Token::Ident(name) = token else {
@@ -239,7 +239,7 @@ impl<'e, 's> Parser<'e, 's> {
         })
     }
 
-    fn parse_enum(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_enum(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let (token, range) = self.expect_take_current()?;
         let Token::Ident(name) = token else {
             let span = self.span(range);
@@ -304,7 +304,7 @@ impl<'e, 's> Parser<'e, 's> {
         })
     }
 
-    fn parse_memory(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_memory(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let (token, range) = self.expect_take_current()?;
         let Token::Ident(name) = token else {
             let span = self.span(range);
@@ -319,13 +319,18 @@ impl<'e, 's> Parser<'e, 's> {
         self.expect_token(Token::Colon, "expected memory segment type")?;
 
         let typ = self.parse_type()?;
+        let type_end = self.tokens.last_token_end();
 
         self.expect_semicolon()?;
 
-        Ok(Item::MemorySegment { name, typ })
+        Ok(Item::MemorySegment {
+            name,
+            typ,
+            span: self.span(range.start..type_end),
+        })
     }
 
-    fn parse_extern(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_extern(&mut self) -> Result<Item<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let (token, range) = self.expect_take_current()?;
         let Token::Ident(lib) = token else {
             return Err(self
@@ -342,7 +347,7 @@ impl<'e, 's> Parser<'e, 's> {
     fn parse_function(
         &mut self,
         decl_start: usize,
-    ) -> Result<Item<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Item<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let (token, range) = self.expect_take_current()?;
 
         let name = match token {
@@ -404,7 +409,7 @@ impl<'e, 's> Parser<'e, 's> {
         }
     }
 
-    fn parse_decl_args(&mut self) -> Result<Vec<(&'s str, (ParsedType<'s>, Span), Span)>, Error> {
+    fn parse_decl_args(&mut self) -> Result<FnArgs<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let mut args = Vec::new();
         while let Some((Token::Ident(name), _)) = self.tokens.current() {
             let name = name.to_owned();
@@ -431,7 +436,7 @@ impl<'e, 's> Parser<'e, 's> {
         Ok(args)
     }
 
-    fn parse_type(&mut self) -> Result<(ParsedType<'s>, Span), Error> {
+    fn parse_type(&mut self) -> Result<(ParsedType<'s>, Span), Box<Error>> {
         let (type_token, range) = self.expect_take_current()?;
         let parsed_type = match type_token {
             Token::Operator(Operator::Star) => ParsedType::Pointer(Box::new(self.parse_type()?.0)),
@@ -457,7 +462,7 @@ impl<'e, 's> Parser<'e, 's> {
         Ok((parsed_type, span))
     }
 
-    fn parse_block(&mut self) -> Result<Vec<Statement<'s, (ParsedType<'s>, Span)>>, Error> {
+    fn parse_block(&mut self) -> Result<Vec<Statement<'s, (ParsedType<'s>, Span)>>, Box<Error>> {
         self.expect_token(Token::LeftCurlyBracket, "expected block")?;
 
         let mut statements = Vec::new();
@@ -470,7 +475,7 @@ impl<'e, 's> Parser<'e, 's> {
             match self.parse_statement() {
                 Ok(stmt) => statements.push(stmt),
                 Err(err) => {
-                    self.err_ctx.report(err);
+                    self.err_ctx.report(*err);
 
                     'find_loop: loop {
                         let (token, _) = self.expect_take_current()?;
@@ -487,7 +492,7 @@ impl<'e, 's> Parser<'e, 's> {
         Ok(statements)
     }
 
-    fn parse_statement(&mut self) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_statement(&mut self) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let (token, range) = self.tokens.current().unwrap().clone();
 
         if let Token::Keyword(keyword) = token {
@@ -601,6 +606,7 @@ impl<'e, 's> Parser<'e, 's> {
                     };
 
                     let explicit_type = Some(self.parse_type()?);
+                    let type_end = self.tokens.last_token_end();
 
                     self.expect_token(Token::Assign(None), "expected '='")?;
 
@@ -610,7 +616,7 @@ impl<'e, 's> Parser<'e, 's> {
                     Ok(Statement::Declare {
                         var,
                         expr: rhs,
-                        var_span: self.span(range),
+                        var_span: self.span(range.start..type_end),
                         explicit_type,
                     })
                 }
@@ -627,7 +633,7 @@ impl<'e, 's> Parser<'e, 's> {
         &mut self,
         keyword: Keyword,
         range: Range<usize>,
-    ) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         match keyword {
             Keyword::Return => self.parse_return(),
             Keyword::If => self.parse_if().map(Statement::If),
@@ -639,14 +645,14 @@ impl<'e, 's> Parser<'e, 's> {
         }
     }
 
-    fn parse_return(&mut self) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_return(&mut self) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let expr = self.parse_expr(true)?;
         self.expect_semicolon()?;
 
         Ok(Statement::Return(expr))
     }
 
-    fn parse_if(&mut self) -> Result<IfElse<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_if(&mut self) -> Result<IfElse<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let guard = self.parse_expr(false);
         if guard.is_err() {
             while !matches!(self.tokens.current(), Some((Token::LeftCurlyBracket, _))) {
@@ -681,89 +687,17 @@ impl<'e, 's> Parser<'e, 's> {
         })
     }
 
-    fn parse_while_loop(&mut self) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Error> {
+    fn parse_while_loop(&mut self) -> Result<Statement<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let guard = self.parse_expr(false)?;
         let body = self.parse_block()?;
 
         Ok(Statement::WhileLoop { guard, body })
     }
 
-    fn _parse_expr(&mut self) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
-        let lhs = self.parse_addsub()?;
-        Ok(lhs)
-    }
-
-    fn parse_addsub(&mut self) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
-        let lhs = self.parse_muldiv()?;
-        match self.tokens.current() {
-            Some((Token::Operator(op @ (Operator::Plus | Operator::Minus)), _)) => {
-                let op = op.as_arithmetic().unwrap();
-                self.tokens.move_one();
-
-                let rhs = self.parse_addsub()?;
-                let span = self.span(lhs.span.1.start..rhs.span.1.end);
-
-                Ok(Expression {
-                    inner: ExprInner::Arithmetic(Box::new(lhs), Box::new(rhs), op, None),
-                    typeid: None,
-                    span,
-                })
-            }
-            _ => Ok(lhs),
-        }
-    }
-
-    fn parse_muldiv(&mut self) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
-        let lhs = self.parse_term()?;
-        match self.tokens.current() {
-            Some((Token::Operator(op @ (Operator::Star | Operator::Slash)), _)) => {
-                let op = op.as_arithmetic().unwrap();
-                self.tokens.move_one();
-
-                let rhs = self.parse_muldiv()?;
-                let span = self.span(lhs.span.1.start..rhs.span.1.end);
-
-                Ok(Expression {
-                    inner: ExprInner::Arithmetic(Box::new(lhs), Box::new(rhs), op, None),
-                    typeid: None,
-                    span,
-                })
-            }
-            _ => Ok(lhs),
-        }
-    }
-
-    fn parse_term(&mut self) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
-        let (token, range) = self.expect_take_current()?;
-        let span = self.span(range.clone());
-        let expr = match token {
-            Token::Number(num, explicit_type) => Expression {
-                inner: ExprInner::Const(num, explicit_type),
-                typeid: None,
-                span,
-            },
-            Token::LeftParenthesis => {
-                let expr = self.parse_expr(false)?;
-                self.expect_token(Token::RightParenthesis, "expected closing parenthesis")?;
-                expr
-            }
-            Token::Ident(_) => self.parse_ident_expr(range.start)?,
-            _ => {
-                return Err(self
-                    .err_ctx
-                    .unexpected_token(span.clone(), "unexpected term")
-                    .with_label(span, "expected value, identifier or parenthesis")
-                    .finish());
-            }
-        };
-
-        Ok(expr)
-    }
-
     fn parse_expr(
         &mut self,
         allow_construct: bool,
-    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         self.parse_expr_prec(allow_construct, 0)
     }
 
@@ -771,7 +705,7 @@ impl<'e, 's> Parser<'e, 's> {
         &mut self,
         allow_construct: bool,
         min_prec: i32,
-    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let mut lhs = self.parse_single_expr(allow_construct)?;
 
         loop {
@@ -867,7 +801,7 @@ impl<'e, 's> Parser<'e, 's> {
     fn parse_single_expr(
         &mut self,
         allow_construct: bool,
-    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         if allow_construct
             && matches!(
                 (self.tokens.current(), self.tokens.peek()),
@@ -1019,7 +953,7 @@ impl<'e, 's> Parser<'e, 's> {
     fn parse_single_expr_ext(
         &mut self,
         expr: Expression<'s, (ParsedType<'s>, Span)>,
-    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let combined = match self.tokens.current() {
             Some((Token::Keyword(Keyword::As), _)) => {
                 self.tokens.move_one();
@@ -1110,7 +1044,7 @@ impl<'e, 's> Parser<'e, 's> {
     fn parse_construct(
         &mut self,
         heap: bool,
-    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let begin = if heap {
             self.tokens.last_token_end() - 1
         } else {
@@ -1175,7 +1109,7 @@ impl<'e, 's> Parser<'e, 's> {
     fn parse_ident_expr(
         &mut self,
         ident_start: usize,
-    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Error> {
+    ) -> Result<Expression<'s, (ParsedType<'s>, Span)>, Box<Error>> {
         let ident = self.parse_rest_of_path(ident_start)?;
 
         // if matches!(self.tokens.current(), Some((Token::LeftParenthesis, _))) {
@@ -1211,7 +1145,7 @@ impl<'e, 's> Parser<'e, 's> {
         // }
     }
 
-    fn parse_rest_of_path(&mut self, path_start: usize) -> Result<&'s str, Error> {
+    fn parse_rest_of_path(&mut self, path_start: usize) -> Result<&'s str, Box<Error>> {
         while matches!(self.tokens.current(), Some((Token::PathSeparator, _))) {
             self.tokens.move_one();
             self.expect_matches(|t| matches!(t, Token::Ident(_)), "expected identifier")?;
@@ -1220,7 +1154,9 @@ impl<'e, 's> Parser<'e, 's> {
         Ok(&self.source[path_start..self.tokens.last_token_end()])
     }
 
-    fn parse_call_args(&mut self) -> Result<Vec<Expression<'s, (ParsedType<'s>, Span)>>, Error> {
+    fn parse_call_args(
+        &mut self,
+    ) -> Result<Vec<Expression<'s, (ParsedType<'s>, Span)>>, Box<Error>> {
         let mut args = Vec::new();
         let mut first = true;
 
@@ -1238,11 +1174,11 @@ impl<'e, 's> Parser<'e, 's> {
         Ok(args)
     }
 
-    fn expect_token(&mut self, token: Token<'s>, message: impl ToString) -> Result<(), Error> {
+    fn expect_token(&mut self, token: Token<'s>, message: impl ToString) -> Result<(), Box<Error>> {
         self.expect_matches(|t| t == &token, message)
     }
 
-    fn expect_matches<F>(&mut self, matches: F, message: impl ToString) -> Result<(), Error>
+    fn expect_matches<F>(&mut self, matches: F, message: impl ToString) -> Result<(), Box<Error>>
     where
         F: FnOnce(&Token<'s>) -> bool,
     {
@@ -1257,7 +1193,7 @@ impl<'e, 's> Parser<'e, 's> {
         Ok(())
     }
 
-    fn expect_semicolon(&mut self) -> Result<(), Error> {
+    fn expect_semicolon(&mut self) -> Result<(), Box<Error>> {
         let current = self.tokens.take_current();
         if !matches!(current, Some((Token::Semicolon, _))) {
             let pos = current
@@ -1276,7 +1212,7 @@ impl<'e, 's> Parser<'e, 's> {
         Ok(())
     }
 
-    fn expect_take_current(&mut self) -> Result<(Token<'s>, Range<usize>), Error> {
+    fn expect_take_current(&mut self) -> Result<(Token<'s>, Range<usize>), Box<Error>> {
         if self.tokens.current().is_some() {
             self.tokens.take_current().map(Ok).unwrap()
         } else {
@@ -1284,11 +1220,11 @@ impl<'e, 's> Parser<'e, 's> {
         }
     }
 
-    fn span(&self, range: Range<usize>) -> (Rc<PathBuf>, Range<usize>) {
+    fn span(&self, range: Range<usize>) -> (Rc<Path>, Range<usize>) {
         (self.src_path.clone(), range)
     }
 
-    fn span_eof(&self) -> (Rc<PathBuf>, Range<usize>) {
+    fn span_eof(&self) -> (Rc<Path>, Range<usize>) {
         let end = self.tokens.last_token_end();
         self.span((end - 1)..end)
     }

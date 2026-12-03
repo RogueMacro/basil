@@ -2,24 +2,11 @@
 
 use std::{collections::HashMap, fmt};
 
-use ux::{i5, i6, i7, i12, i19, i21, i26, u9, u12};
+use ux::{i7, i12, i21, u12};
 
 use crate::ir::{Condition, Label, Terminator, VirtualReg, VregSize};
 
 use super::reg::Register;
-
-/// An Armv8 instruction.
-///
-/// All Armv8 instructions are 32 bits long.
-// pub trait Instruction: std::fmt::Debug {
-//     fn encode(&self) -> u32;
-// }
-//
-// impl Instruction for u32 {
-//     fn encode(&self) -> u32 {
-//         *self
-//     }
-// }
 
 /// An immediate shift specifier with a 16-bit step size.
 #[repr(u32)]
@@ -182,7 +169,7 @@ pub enum AddImmVal {
 }
 
 impl AddImmVal {
-    pub fn link(&mut self, index: i32, str_table_offset: usize, bss_offset: u64) {
+    pub fn link(&mut self, _index: i32, str_table_offset: usize, bss_offset: u64) {
         match self {
             AddImmVal::Fixed(_) => (),
             AddImmVal::String(rel_offset) => {
@@ -1180,7 +1167,7 @@ impl Inst<Register> {
                 let size = size_discriminant(size);
 
                 match offset {
-                    EitherOffset::Reg(either_reg) => todo!(),
+                    EitherOffset::Reg(_either_reg) => todo!(),
                     EitherOffset::Imm(imm) => {
                         let imm = Into::<u16>::into(imm) as u32;
                         (size << 30) | (0b11100100 << 22) | (imm << 10) | (base << 5) | source
@@ -1247,44 +1234,6 @@ impl Inst<Register> {
         }
     }
 }
-
-/// Alias for SUB instruction.
-///
-/// Equivalent to SUB <Xd> XZR <Xm> (dest = zero - src)
-///
-/// Encoding:
-/// 31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 9  8  7  6  5  4  3  2  1  0
-/// 1  1  0  0  1  0  1  1  shift 0  Rm             imm6              1  1  1  1  1  Rd
-// #[derive(Debug, Clone, Copy)]
-// pub struct Neg {
-//     src: Register,
-//     dest: Register,
-// }
-//
-// impl Instruction for Neg {
-//     fn encode(&self) -> u32 {
-//         let src = self.src as u32;
-//         let dest = self.dest as u32;
-//
-//         (0b11001011_00_0_00000_000000_11111 << 20) | (src << 16) | dest
-//     }
-// }
-
-/// NOP instruction.
-///
-/// Does nothing except advance the program counter. Can be used for alignment.
-///
-/// Encoding:
-/// 31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10 9  8  7  6  5  4  3  2  1  0
-/// 1  1  0  1  0  1  0  1  0  0  0  0  0  0  1  1  0  0  1  0  0  0  0  0  0  0  0  1  1  1  1  1
-// #[derive(Debug, Clone, Copy)]
-// pub struct Nop;
-//
-// impl Instruction for Nop {
-//     fn encode(&self) -> u32 {
-//         0b11010101000000110010000000011111
-//     }
-// }
 
 fn size_discriminant(size: VregSize) -> u32 {
     match size {

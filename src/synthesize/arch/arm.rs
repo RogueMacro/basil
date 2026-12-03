@@ -1,8 +1,6 @@
-use std::assert_matches;
 use std::collections::HashMap;
 
-use colored::Colorize;
-use ux::{i7, i12, i19, i26, u9, u12, u48};
+use ux::{i7, i12, u12, u48};
 
 use crate::{
     ir::{
@@ -34,14 +32,14 @@ type InstrIndex = usize;
 pub struct ArmAssembler {
     pub code: MachineCode,
     functions: HashMap<String, InstrIndex>,
-    fn_calls: Vec<(String, InstrIndex)>,
-    stacks: Vec<i12>,
+    // fn_calls: Vec<(String, InstrIndex)>,
+    // stacks: Vec<i12>,
     pub str_literal_offsets: HashMap<StrId, usize>,
 
-    lazy_emitters: Vec<Box<dyn Fn(&mut ArmAssembler, usize)>>,
+    // lazy_emitters: Vec<Box<dyn Fn(&mut ArmAssembler, usize)>>,
     pub instructions: Vec<Inst<Register>>,
     // bb_args: Vec<(usize, Vec<VirtualReg>)>,
-    empty_label_map: HashMap<Label, i32>,
+    // empty_label_map: HashMap<Label, i32>,
 }
 
 impl Assembler for ArmAssembler {
@@ -61,7 +59,7 @@ impl Assembler for ArmAssembler {
         for item in ir.items {
             let Item::Function {
                 name,
-                args,
+                args: _,
                 stack,
                 stack_size,
                 size_map,
@@ -410,7 +408,12 @@ impl ProcedureGen {
                         ]);
                     }
 
-                    Op::Select { a, b, cond, dest } => {
+                    Op::Select {
+                        a: _,
+                        b: _,
+                        cond: _,
+                        dest: _,
+                    } => {
                         todo!()
                     }
 

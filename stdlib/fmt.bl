@@ -13,9 +13,19 @@ fn println(string: *std::String) {
     std::syscall::write(1, "\n", 1);
 }
 
-fn printc(c: char) {
-    i := c;
-    std::syscall::write(1, &i, 1);
+fn readline() -> *String {
+    string := String::new();
+    buffer := std::alloc::alloc(4u64) as *char;
+    read_result := 0;
+    while read_result == 0 || (buffer[0] != '\n' && buffer[1] != '\n' && buffer[2] != '\n' && buffer[3] != '\n') {
+        read_result = std::syscall::read(1, buffer, 4);
+        if read_result > 0 {
+            string.extend([String] { data: buffer, length: read_result as u64, capacity: 4 });
+        }
+    }
+
+    string.length -= 1; // exclude newline
+    return string;
 }
 
 // struct Formatter {

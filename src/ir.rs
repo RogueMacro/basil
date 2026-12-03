@@ -7,7 +7,7 @@ use std::{
 
 use crate::analyze::{
     ast::CompareOp,
-    semantics::types::{ParsedType, TypeId},
+    semantics::types::TypeId,
 };
 
 pub mod codegen;
@@ -291,23 +291,23 @@ impl Operation {
                 push(src.reg());
                 assigned = Some(*dest);
             }
-            Operation::Store { src, stack_offset } => {
+            Operation::Store { src, stack_offset: _ } => {
                 push(Some(*src));
             }
-            Operation::Load { stack_offset, dest } => {
+            Operation::Load { stack_offset: _, dest } => {
                 assigned = Some(*dest);
             }
-            Operation::LoadOffset { base, offset, dest } => {
+            Operation::LoadOffset { base, offset: _, dest } => {
                 assigned = Some(*dest);
                 push(Some(*base));
             }
-            Operation::LoadArg { offset, dest } => {
+            Operation::LoadArg { offset: _, dest } => {
                 assigned = Some(*dest);
             }
             Operation::AddressOf { val: _, dest } => {
                 push(Some(*dest));
             }
-            Operation::AddressOfArg { offset, dest } => {
+            Operation::AddressOfArg { offset: _, dest } => {
                 push(Some(*dest));
             }
             Operation::LoadPointer { ptr, size: _, dest } => {
@@ -502,9 +502,9 @@ impl<'s> fmt::Display for IR<'s> {
             let Item::Function {
                 name,
                 args,
-                stack,
+                stack: _,
                 stack_size: _,
-                size_map,
+                size_map: _,
                 body,
             } = item;
             write!(f, "fn {}(", name)?;

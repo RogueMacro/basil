@@ -1,4 +1,4 @@
-use std::{ops::Range, path::PathBuf, rc::Rc, str::Chars};
+use std::{ops::Range, path::Path, rc::Rc, str::Chars};
 
 use crate::analyze::{
     Error, ErrorContext,
@@ -57,15 +57,11 @@ pub struct Lexer<'e, 's> {
     chars: CharIter<'s>,
     source: &'s str,
     err_ctx: &'e mut ErrorContext,
-    src_path: Rc<PathBuf>,
+    src_path: Rc<Path>,
 }
 
 impl<'e, 's> Lexer<'e, 's> {
-    pub fn lex(
-        source: &'s str,
-        src_path: Rc<PathBuf>,
-        err_ctx: &'e mut ErrorContext,
-    ) -> Result<Tokens<'s>, ()> {
+    pub fn lex(source: &'s str, src_path: Rc<Path>, err_ctx: &'e mut ErrorContext) -> Tokens<'s> {
         let mut lexer = Lexer::<'_, 's> {
             chars: CharIter::new(source.chars()),
             source,
@@ -86,7 +82,7 @@ impl<'e, 's> Lexer<'e, 's> {
         }
 
         for error in errors {
-            err_ctx.report(error);
+            err_ctx.report(*error);
         }
 
         let mut tokens = Tokens::<'s> {
@@ -99,7 +95,7 @@ impl<'e, 's> Lexer<'e, 's> {
         tokens.move_one();
         tokens.move_one();
 
-        Ok(tokens)
+        tokens
     }
 }
 
@@ -117,7 +113,7 @@ impl<'e, 's> Lexer<'e, 's> {
         }
     }
 
-    fn lex_next(&mut self) -> Result<Option<(Token<'s>, Range<usize>)>, Error> {
+    fn lex_next(&mut self) -> Result<Option<(Token<'s>, Range<usize>)>, Box<Error>> {
         self.find_next_lexable();
 
         let Some(c) = self.chars.cur else {
@@ -203,7 +199,7 @@ impl<'e, 's> Lexer<'e, 's> {
             .finish())
     }
 
-    fn lex_string(&mut self) -> Result<(Token<'s>, Range<usize>), Error> {
+    fn lex_string(&mut self) -> Result<(Token<'s>, Range<usize>), Box<Error>> {
         assert!(self.chars.cur == Some('\"'));
 
         let start = self.chars.index;
@@ -227,7 +223,7 @@ impl<'e, 's> Lexer<'e, 's> {
             .finish())
     }
 
-    fn lex_full_char(&mut self, c: char) -> Result<char, Error> {
+    fn lex_full_char(&mut self, c: char) -> Result<char, Box<Error>> {
         if c == '\\' {
             self.chars.next();
             let Some(next) = self.chars.cur else {
@@ -289,7 +285,7 @@ impl<'e, 's> Lexer<'e, 's> {
         (token, start..self.chars.index)
     }
 
-    fn lex_number(&mut self) -> Result<(Token<'s>, Range<usize>), Error> {
+    fn lex_number(&mut self) -> Result<(Token<'s>, Range<usize>), Box<Error>> {
         let start = self.chars.index;
         let mut string = String::new();
         while let Some(c) = self.chars.cur
@@ -366,7 +362,7 @@ impl<'e, 's> Lexer<'e, 's> {
         }
     }
 
-    fn span(&self, range: Range<usize>) -> (Rc<PathBuf>, Range<usize>) {
+    fn span(&self, range: Range<usize>) -> (Rc<Path>, Range<usize>) {
         (self.src_path.clone(), range)
     }
 }
@@ -399,20 +395,10 @@ impl<'s> CharIter<'s> {
         let a = self.next();
         let b = self.next();
 
-        if a.is_some() && b.is_some() {
-            Some((a.unwrap(), b.unwrap()))
-        } else {
-            None
-        }
-    }
-
-    pub fn next3(&mut self) -> Option<(char, char, char)> {
-        let a = self.next();
-        let b = self.next();
-        let c = self.next();
-
-        if a.is_some() && b.is_some() && c.is_some() {
-            Some((a.unwrap(), b.unwrap(), c.unwrap()))
+        if let Some(a) = a
+            && let Some(b) = b
+        {
+            Some((a, b))
         } else {
             None
         }
