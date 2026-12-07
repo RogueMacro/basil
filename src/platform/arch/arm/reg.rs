@@ -9,7 +9,7 @@ use ux::u12;
 
 use crate::{
     ir::{VirtualReg, VregSize},
-    synthesize::arch::arm::{
+    platform::arch::arm::{
         InstMarker,
         instr::{EitherOffset, EitherReg, Inst},
     },

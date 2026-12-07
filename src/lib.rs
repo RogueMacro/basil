@@ -24,7 +24,7 @@ use crate::{
         },
     },
     ir::IR,
-    synthesize::{
+    platform::{
         arch::{Assembler, LinkableCode},
         exe::Executable,
     },
@@ -33,7 +33,7 @@ use crate::{
 pub mod analyze;
 pub mod files;
 pub mod ir;
-pub mod synthesize;
+pub mod platform;
 pub mod vm;
 
 pub struct Compiler<E: Executable, A: Assembler> {

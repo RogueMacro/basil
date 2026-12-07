@@ -11,7 +11,7 @@ use apple_codesign::{MachOSigner, SettingsScope, SigningSettings};
 use bytemuck::bytes_of;
 use mach_o::{Header, LoadCommand};
 
-use crate::synthesize::{
+use crate::platform::{
     arch::{Assembler, LinkableCode, MachineCode},
     exe::{
         ExecutableError,

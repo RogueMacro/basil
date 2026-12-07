@@ -27,7 +27,7 @@ use strum::IntoEnumIterator;
 
 use crate::{
     ir::{Condition, StrId, VregSize},
-    synthesize::arch::{
+    platform::arch::{
         LinkableCode,
         arm::{
             ArmAssembler,
@@ -42,7 +42,7 @@ const STACK_SIZE: usize = MEGABYTE;
 const TOTAL_MEMORY: usize = 5 * MEGABYTE;
 const RESERVED_BSS: usize = 1_000;
 
-type Inst = crate::synthesize::arch::arm::instr::Inst<Register>;
+type Inst = crate::platform::arch::arm::instr::Inst<Register>;
 
 pub fn debug_tui(code: LinkableCode<ArmAssembler>) {
     let asm = code.unwrap_assembler();

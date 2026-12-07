@@ -7,7 +7,7 @@ use crate::{
         BasicBlock, Condition, IR, Item, Label, Op, SourceVal, StrId, Terminator, VirtualReg,
         VregSize,
     },
-    synthesize::arch::{
+    platform::arch::{
         Assembler, LinkableCode, MachineCode,
         arm::{
             builtin::SyscallType,

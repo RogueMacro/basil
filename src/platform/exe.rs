@@ -1,6 +1,6 @@
 use std::{path::Path, process::ExitStatus};
 
-use crate::synthesize::arch::{Assembler, LinkableCode};
+use crate::platform::arch::{Assembler, LinkableCode};
 
 #[cfg(target_os = "macos")]
 pub mod mac;

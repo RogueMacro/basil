@@ -7,7 +7,7 @@ use std::{
 
 use basil::{
     Compiler,
-    synthesize::{
+    platform::{
         arch::{LinkableCode, arm::ArmAssembler},
         exe::mac::AppleExecutable,
     },

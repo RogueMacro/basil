@@ -2,7 +2,7 @@ use ux::u12;
 
 use crate::{
     ir::{Condition, VregSize},
-    synthesize::arch::{
+    platform::arch::{
         Assembler,
         arm::{
             instr::{EitherOffset, EitherReg, ImmShift16, Inst},
