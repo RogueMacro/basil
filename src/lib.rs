@@ -26,7 +26,7 @@ use crate::{
     ir::IR,
     platform::{
         arch::{Assembler, LinkableCode},
-        exe::Executable,
+        bin::Executable,
     },
 };
 

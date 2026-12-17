@@ -13,7 +13,7 @@ use mach_o::{Header, LoadCommand};
 
 use crate::platform::{
     arch::{Assembler, LinkableCode, MachineCode},
-    exe::{
+    bin::{
         ExecutableError,
         mac::mach_o::{NList, NListType, SectionFlags},
     },

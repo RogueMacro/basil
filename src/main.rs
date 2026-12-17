@@ -9,7 +9,7 @@ use basil::{
     Compiler,
     platform::{
         arch::{LinkableCode, arm::ArmAssembler},
-        exe::mac::AppleExecutable,
+        bin::mac::AppleExecutable,
     },
 };
 use clap::{Parser, Subcommand};
