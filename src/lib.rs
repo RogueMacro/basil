@@ -3,6 +3,8 @@
 #![feature(try_entry)]
 
 use std::{
+    borrow::Cow,
+    ffi::OsStr,
     fmt::{self, Display},
     fs, io,
     marker::PhantomData,
@@ -93,7 +95,7 @@ impl<E: Executable, A: Assembler> Compiler<E, A> {
         print_ir: bool,
     ) -> Result<LinkableCode<A>, InvalidProgram> {
         let (ast, analyzer, main_fn) =
-            StaticAnalyzer::new(sources, &mut self.err_ctx).check(filepath)?;
+            StaticAnalyzer::new(sources, &mut self.err_ctx, true).check(filepath)?;
         let ir = IR::generate(ast, &analyzer);
 
         if print_ir {
@@ -108,11 +110,16 @@ impl<E: Executable, A: Assembler> Compiler<E, A> {
 pub struct StaticAnalyzer<'s, 'e> {
     cache: &'s SourceCache,
     err_ctx: &'e mut ErrorContext,
+    is_lsp: bool,
 }
 
 impl<'s, 'e> StaticAnalyzer<'s, 'e> {
-    pub fn new(cache: &'s SourceCache, err_ctx: &'e mut ErrorContext) -> Self {
-        Self { cache, err_ctx }
+    pub fn new(cache: &'s SourceCache, err_ctx: &'e mut ErrorContext, is_lsp: bool) -> Self {
+        Self {
+            cache,
+            err_ctx,
+            is_lsp,
+        }
     }
 
     pub fn check(
@@ -141,10 +148,11 @@ impl<'s, 'e> StaticAnalyzer<'s, 'e> {
             semantics::types::Resolver::new(self.err_ctx).resolve_and_combine(ast_vec);
 
         let main_fn = format!("{}::main", main_package);
-        if !ast
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::Function(FnDef { name, .. }) if name == &main_fn))
+        if !self.is_lsp
+            && !ast
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Function(FnDef { name, .. }) if name == &main_fn))
         {
             self.err_ctx
                 .error((filepath.clone(), 0..1))
@@ -178,14 +186,20 @@ impl<'s, 'e> StaticAnalyzer<'s, 'e> {
         let tokens = Lexer::lex(source.text(), filepath.clone(), self.err_ctx);
         let mut ast = Parser::parse(tokens, source.text(), filepath.clone(), self.err_ctx);
 
-        let Some(package) = ast.package else {
-            self.err_ctx
-                .error((filepath.clone(), 0..1))
-                .with_message("main file needs to contain a package statement")
-                .report();
-            return Err(InvalidProgram);
+        let package = match (self.is_lsp, ast.package) {
+            (false, None) => {
+                self.err_ctx
+                    .error((filepath.clone(), 0..1))
+                    .with_message("main file needs to contain a package statement")
+                    .report();
+                return Err(InvalidProgram);
+            }
+            (false, Some(package)) => Cow::Borrowed(package),
+            (true, package) => package
+                .map(Cow::Borrowed)
+                .or(filepath.as_ref().file_name().map(OsStr::to_string_lossy))
+                .unwrap_or(Cow::Borrowed("?")),
         };
-
         for (submodule, decl_span) in ast.modules.iter() {
             let full_mod_path = format!("{}::{}", package, submodule);
             let mod_filepath = filepath
@@ -200,10 +214,10 @@ impl<'s, 'e> StaticAnalyzer<'s, 'e> {
             )?;
         }
 
-        ast.mangle(package);
+        ast.mangle(package.as_ref());
         ast_vec.push(ast);
 
-        Ok(package.to_owned())
+        Ok(package.to_string())
     }
 
     fn import_module(
